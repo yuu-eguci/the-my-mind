@@ -1,11 +1,7 @@
 <template>
   <v-app>
-    <v-app-bar
-      app
-      color="primary"
-      dark
-    >
-      <h1 class="d-flex align-center">
+    <v-app-bar color="primary">
+      <h1 class="d-flex align-center px-4">
         THE MY MIND
       </h1>
     </v-app-bar>
@@ -13,16 +9,17 @@
     <v-main>
       <v-container>
         <v-alert
-          elevation="4"
-          shaped
-          :type="alertType"
           v-show="message"
+          class="mb-4"
+          elevation="4"
+          rounded="shaped"
+          :type="alertType"
         >
           {{ message }}
         </v-alert>
         <v-card
           elevation="4"
-          shaped
+          rounded="shaped"
         >
           <v-card-title>
             初期化
@@ -30,16 +27,13 @@
           <v-card-text>
             <v-btn
               color="blue-grey"
-              class="ma-2 white--text"
+              class="ma-2 text-white"
               elevation="2"
-              x-large
+              size="x-large"
               :disabled="disabledInitializationButton"
               @click="onClickInit"
             >
-              <v-icon
-                left
-                dark
-              >
+              <v-icon start>
                 mdi-domain
               </v-icon>
               初期化する
@@ -50,18 +44,21 @@
             数字をとる
           </v-card-title>
           <v-card-text>
+            <v-select
+              v-model="howMany"
+              :items="howManyChoices"
+              label="とる枚数"
+              :disabled="disabledGetNumbersButton"
+            />
             <v-btn
               color="blue-grey"
-              class="ma-2 white--text"
+              class="ma-2 text-white"
               elevation="2"
-              x-large
+              size="x-large"
               :disabled="disabledGetNumbersButton"
               @click="onClickNumbers"
             >
-              <v-icon
-                left
-                dark
-              >
+              <v-icon start>
                 mdi-hand-back-left
               </v-icon>
               数字をとる
@@ -77,99 +74,79 @@
           <v-card-text>
             <v-btn
               v-for="numberButtonInstance in numbersInHand"
-              :key="numberButtonInstance.id"
+              :key="numberButtonInstance.number"
               color="blue-grey"
-              class="ma-2 white--text"
+              class="ma-2 text-white"
               elevation="2"
-              x-large
+              size="x-large"
               :disabled="numberButtonInstance.disabledButton"
               @click="onClickNumber(numberButtonInstance)"
             >
-              <v-icon
-                left
-                dark
-              >
+              <v-icon start>
                 mdi-upload
               </v-icon>
-              数字を出す {{ (`000${numberButtonInstance.number}`).slice(-3) }}
+              数字を出す {{ formatNumberLabel(numberButtonInstance.number) }}
             </v-btn>
           </v-card-text>
 
-        <!-- NOTE: Vuetify 3 では扱い方が変わっている。間違って 3 のドキュメントを見ないよう注意。 (このプロジェクトは 2) -->
-        <v-overlay
-          :absolute="true"
-          :value="showOverlay"
-        >
-          <v-btn>
-            ゲームオーバーです。お疲れ様でした。
-          </v-btn>
-        </v-overlay>
+          <!-- contained で card の中だけを覆い、 persistent で外側を押しても閉じないようにします。 -->
+          <v-overlay
+            :model-value="!!overlayText"
+            class="align-center justify-center"
+            contained
+            persistent
+          >
+            <v-btn>
+              {{ overlayText }}
+            </v-btn>
+          </v-overlay>
         </v-card>
       </v-container>
     </v-main>
 
-    <v-footer padless>
-      <v-col
-        class="text-center"
-        cols="12"
-      >
+    <v-footer class="justify-center flex-grow-0">
+      <div>
         {{ new Date().getFullYear() }} — <strong>yuu-eguci</strong>
-      </v-col>
+      </div>
     </v-footer>
   </v-app>
 </template>
 
-<script>
-import axios from 'axios'
+<script lang="ts">
+import { defineComponent } from 'vue'
+import {
+  type AlertType,
+  callApi,
+  formatNumberLabel,
+  formatPlayMessage,
+  HOW_MANY_CHOICES,
+  isSuccess,
+  NumberButton,
+  playResultView,
+  shouldDisableNumberButton
+} from './game'
 
-const callApi = async function (url, payload) {
-  if (!payload) {
-    payload = {}
-  }
-  try {
-    const response = await axios.post(url, payload)
-    return response.data
-  } catch (error) {
-    console.error(error)
-    return null
-  }
-}
-
-// 数値と disabled 属性を、辞書で管理するのがイヤだったので作ったクラスです。
-class NumberButton {
-  constructor (number) {
-    this.number = number
-    this.disabledButton = false
-  }
-
-  disable () {
-    this.disabledButton = true
-  }
-}
-
-export default {
+export default defineComponent({
   name: 'App',
-
-  components: {
-  },
 
   data: () => ({
     message: '',
-    alertType: 'success',
+    alertType: 'success' as AlertType,
 
     // 連打を防止します。
     disabledInitializationButton: false,
     disabledGetNumbersButton: false,
 
-    // ボタンをもつエリアを覆う overlay.
-    showOverlay: false,
+    // ボタンをもつエリアを覆う overlay の文言。空文字のときは overlay を出しません。
+    overlayText: '',
+
+    // 1 回でとる数字の枚数。 The Mind のレベルと同じ数です。
+    howMany: 3,
+    howManyChoices: HOW_MANY_CHOICES,
 
     // 手持ちの数字たち。
-    numbersInHand: []
+    numbersInHand: [] as NumberButton[]
   }),
-
-  computed: {
-  },
 
   async mounted () {
     console.info('Started!')
@@ -177,47 +154,57 @@ export default {
 
   methods: {
     onClickInit: async function () {
-      const result = await callApi(`${process.env.VUE_APP_BACKEND_BASE_URL}/init`)
+      // 応答を待つあいだの連打を防ぐため、先に disable にして、失敗したら戻します。
+      this.disabledInitializationButton = true
+      const result = await callApi(`${import.meta.env.VUE_APP_BACKEND_BASE_URL}/init`)
       console.info(result.statusCode, result.body)
-      this.alertType = result.statusCode === 200 ? 'success' : 'warning'
+      this.alertType = isSuccess(result) ? 'success' : 'warning'
       if (result.body.message) {
         this.message = result.body.message
       }
-      this.disabledInitializationButton = true
+      this.disabledInitializationButton = isSuccess(result)
     },
 
     onClickNumbers: async function () {
-      const result = await callApi(`${process.env.VUE_APP_BACKEND_BASE_URL}/numbers`)
+      // 応答を待つあいだの連打を防ぐため、先に disable にして、失敗したら戻します。
+      this.disabledGetNumbersButton = true
+      const result = await callApi(
+        `${import.meta.env.VUE_APP_BACKEND_BASE_URL}/numbers`,
+        {how_many: this.howMany}
+      )
       console.info(result.statusCode, result.body)
-      this.alertType = result.statusCode === 200 ? 'success' : 'warning'
+      this.alertType = isSuccess(result) ? 'success' : 'warning'
       if (result.body.message) {
         this.message = result.body.message
       }
-      this.disabledInitializationButton = true
-      this.disabledGetNumbersButton = true
-      for (const number of result.body.numbers) {
+      this.disabledGetNumbersButton = isSuccess(result)
+      if (isSuccess(result)) {
+        this.disabledInitializationButton = true
+      }
+      for (const number of result.body.numbers || []) {
         this.numbersInHand.push(new NumberButton(number))
       }
     },
 
-    onClickNumber: async function (numberButtonInstance) {
+    onClickNumber: async function (numberButtonInstance: NumberButton) {
       const result = await callApi(
-        `${process.env.VUE_APP_BACKEND_BASE_URL}/number`,
+        `${import.meta.env.VUE_APP_BACKEND_BASE_URL}/number`,
         {number: numberButtonInstance.number}
       )
       console.table(result.statusCode)
       console.table(result.body)
-      this.alertType = result.statusCode === 200 ? 'success' : 'warning'
-      if (result.body.game_set) {
-        this.alertType = 'error'
-        this.showOverlay = true
-      }
+      const view = playResultView(result)
+      this.alertType = view.alertType
+      this.overlayText = view.overlayText
       if (result.body.message) {
-        const numbersForMessage = result.body.numbers_out.map(x => `【${x}】`)
-        this.message = `${result.body.message} ${numbersForMessage}`
+        this.message = formatPlayMessage(result.body)
       }
-      // numberButtonInstance.disable()
+      if (shouldDisableNumberButton(result.statusCode)) {
+        numberButtonInstance.disable()
+      }
     },
-  },
-};
+
+    formatNumberLabel
+  }
+})
 </script>
